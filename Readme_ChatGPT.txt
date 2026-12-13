@@ -22,12 +22,14 @@ SESSION WORKFLOW
 - The public page refreshes while it is open. The admin page refreshes too, and waits while an order number is being edited.
 - A song can be requested once per evening. The requester can cancel it while REQU; cancelling makes its existing votes inapplicable. Others may request it again thereafter.
 - All requests/votes are saved immediately in Google Sheets and archived as CSV on Close Session.
+- The Suggestions tab accepts off-list songs with a required public nickname, song title and artist. Maximum two suggestions per browser per performance; regular requests do not require a nickname.
+- Suggestions are stored as SUGG in Requests and archived with nicknames. No sheet migration is needed. They appear separately, ranked by upvotes, and cannot be queued, marked played or cancelled. Suggestion upvotes cannot be withdrawn. Duplicate suggestions do not use another allowance. Pausing requests also pauses suggestions and upvotes.
 
 SECURITY AND LIMITS
 - This is an initial community-use app, not a security-audited product.
 - Admin actions are protected by a server-side long-password check and an expiring admin token; ?admin=1 alone grants no admin access. Eight wrong passwords in about ten minutes, from the same browser, pause further sign-in attempts.
 - Browser ID / localStorage limits normal double-voting only. Users can deliberately create more identities with other browsers, private mode or cleared data. It does NOT enforce one physical phone, and should not be advertised as such.
 - For stronger voter identity controls, integrate a trusted identity provider or phone verification via a separate service; Apps Script alone does not have physical-device attestation.
-- Every public visitor can read song and artist names and request/queue statuses. No private Playlist columns are shared via the public API.
+- Every public visitor can read song and artist names, request/queue statuses and suggestion nicknames. No private Playlist columns are shared via the public API.
 - The public web app runs with the sheet owner's Drive and Sheet permissions. Do not add unauthenticated functions that expose private data or modify status.
 - This app does not add links to the existing PDF menu and does not replace the original PDF scripts.

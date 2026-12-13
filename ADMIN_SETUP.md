@@ -40,3 +40,21 @@ despite the setup dialog's wording. Their tokens expire after inactivity.
 If you changed the spreadsheet ID or other code, update the existing web app
 deployment: **Deploy > Manage deployments > Edit > New version > Deploy**.
 Saving code alone does not update the existing `/exec` deployment.
+
+## Audience suggestions
+
+The public **Suggestions** tab accepts songs outside the repertoire with a song
+title, artist, and required public nickname. Each browser may submit at most two
+suggestions per performance. Nicknames need not be unique; they are labels, not
+accounts. Regular repertoire requests do not require a nickname.
+
+Suggestions have status `SUGG` in the existing Requests sheet. No new sheets or
+setup steps are needed when upgrading. They appear separately in the public and
+admin pages, ordered by votes, and cannot be queued, marked played, or cancelled.
+Audience members can upvote each suggestion once per browser; those upvotes
+cannot be withdrawn. Duplicate suggestions point visitors to the existing entry
+without using another allowance. Suggestions and upvotes pause with requests.
+
+Closing a session includes suggestions and nicknames in the existing Requests
+CSV archive. A new performance has a fresh two-suggestion allowance. Clearing
+browser storage or switching browsers bypasses this community-use limit.

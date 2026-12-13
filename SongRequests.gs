@@ -299,6 +299,8 @@ function srBuildPublicState_() {
     id: String(row[0]),
     song: String(row[2]),
     artist: String(row[3]),
+    requester: String(row[5]) === 'SUGG' ? String(row[4]) : '',
+    suggestionVisitorHash: String(row[5]) === 'SUGG' ? srHash_(String(row[7])) : '',
     status: String(row[5]),
     order: srOrder_(row[6]),
     votes: counts[String(row[0])] || 0,
@@ -341,6 +343,7 @@ function getPublicData(clientHash, visitor) {
       id: row.id,
       song: row.song,
       artist: row.artist,
+      requester: row.requester,
       status: row.status,
       order: row.order,
       votes: row.votes,
@@ -348,10 +351,49 @@ function getPublicData(clientHash, visitor) {
       playedAt: row.playedAt,
       voted: visitorId ? !!voted[row.id] : false
     })),
+    suggestionsRemaining: Math.max(0, 2 - state.requests.filter(row =>
+      row.status === 'SUGG' && row.suggestionVisitorHash === srHash_(visitorId)).length),
     playlistHash: playlist.hash,
     playlist: playlist.songs,
     serverTime: Date.now()
   };
+}
+
+function srSuggestionText_(value, label, max) {
+  const text = typeof value === 'string' ? value.normalize('NFC').trim() : '';
+  if (!text || text.length > max) throw new Error(label + ' must be between 1 and ' + max + ' characters.');
+  return text;
+}
+
+function srSheetText_(text) {
+  return /^[\t\r ]*[=+\-@]/.test(text) ? "'" + text : text;
+}
+
+function suggestSong(song, artist, nickname, visitor) {
+  return srLock_(() => {
+    const who = srValidVisitor_(visitor);
+    const session = srCurrent_();
+    if (!session || session.state !== 'OPEN') throw new Error('Suggestions are closed.');
+    const title = srSuggestionText_(song, 'Song title', 120);
+    const by = srSuggestionText_(artist, 'Artist', 120);
+    const name = srSuggestionText_(nickname, 'Nickname', 50);
+    if (srPlaylist_().some(item => srKey_(item.song, item.artist) === srKey_(title, by))) {
+      throw new Error('That song is already in the repertoire. Find it and request it instead.');
+    }
+    const suggestions = srRequests_(session.id).filter(row => String(row[5]) === 'SUGG');
+    const existing = suggestions.find(row => srKey_(row[2], row[3]) === srKey_(title, by));
+    if (existing) return { alreadyExists: true, id: String(existing[0]) };
+    if (suggestions.filter(row => String(row[7]) === who).length >= 2) {
+      throw new Error('You can suggest at most 2 songs per performance on this browser.');
+    }
+    const id = Utilities.getUuid();
+    srSheet_(SR.requests).appendRow([
+      id, session.id, srSheetText_(title), srSheetText_(by), srSheetText_(name),
+      'SUGG', '', who, new Date(), ''
+    ]);
+    srInvalidatePublic_();
+    return { id: id, alreadyExists: false };
+  });
 }
 
 // First request for a song creates one item; subsequent visitors vote on it.
@@ -363,7 +405,7 @@ function requestSong(song, artist, requester, visitor) {
     const match = srPlaylist_().find(item => srKey_(item.song, item.artist) === srKey_(song, artist));
     if (!match) throw new Error('Song is not in the repertoire.');
     const existing = srRequests_(session.id).find(row =>
-      srKey_(row[2], row[3]) === srKey_(song, artist) && String(row[5]) !== 'CANC');
+      srKey_(row[2], row[3]) === srKey_(song, artist) && ['CANC', 'SUGG'].indexOf(String(row[5])) < 0);
     if (existing) {
       return { alreadyExists: true, id: String(existing[0]), status: String(existing[5]) };
     }
@@ -384,7 +426,7 @@ function voteSong(id, visitor) {
     const session = srCurrent_();
     if (!session || session.state !== 'OPEN') throw new Error('Voting is closed.');
     const request = srFindRequest_(id, session.id).row;
-    if (['REQU', 'QUED'].indexOf(String(request[5])) < 0) throw new Error('Voting is closed for this song.');
+    if (['REQU', 'QUED', 'SUGG'].indexOf(String(request[5])) < 0) throw new Error('Voting is closed for this song.');
     const sheet = srSheet_(SR.votes);
     const rows = srRows_(SR.votes);
     let index = -1;
@@ -395,6 +437,7 @@ function voteSong(id, visitor) {
       }
     }
     if (index >= 0) {
+      if (String(request[5]) === 'SUGG') return { voted: true };
       const sheetRow = index + 2;
       if (sheetRow < 2) throw new Error('Could not update that vote.');
       sheet.deleteRow(sheetRow);
@@ -535,6 +578,7 @@ function adminSetRequest(token, id, status, order) {
     const nextStatus = String(status || '').toUpperCase();
     if (['REQU', 'PARK', 'QUED', 'PLYD'].indexOf(nextStatus) < 0) throw new Error('Invalid status.');
     const found = srFindRequest_(id, session.id);
+    if (String(found.row[5]) === 'SUGG') throw new Error('Suggestions are for upvoting only and cannot enter the playing queue.');
     if (String(found.row[5]) === 'CANC') throw new Error('Cancelled requests cannot be changed.');
     if (nextStatus === 'QUED') {
       const parsed = srParseOrder_(order);

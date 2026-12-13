@@ -256,7 +256,7 @@ let drafts = {};
 let adminReady = false;
 let renderTimer = 0;
 let holdRenderUntil = 0;
-const STATUS = { REQU: 'Requested', QUED: 'In queue', PARK: 'On hold', PLYD: 'Played', CANC: 'Cancelled' };
+const STATUS = { REQU: 'Requested', QUED: 'In queue', PARK: 'On hold', PLYD: 'Played', CANC: 'Cancelled', SUGG: 'Suggestion only · Not playable yet' };
 
 function hasRpc() {
   return !!(window.google && google.script && google.script.run);
@@ -466,13 +466,14 @@ function card(row, dups) {
   }
   const meta = el('div', 'meta-row');
   meta.appendChild(el('span', 'chip', statusLabel(row)));
+  if (row.status === 'SUGG') meta.appendChild(el('span', 'chip', 'Suggested by ' + row.requester));
   meta.appendChild(el('span', 'chip', (row.votes || 0) + ((row.votes || 0) === 1 ? ' vote' : ' votes')));
   if (row.createdAt) meta.appendChild(el('span', 'chip', 'Asked ' + clockTime(row.createdAt)));
   box.appendChild(meta);
   if (row.status === 'QUED' && row.order != null && dups[String(row.order)] > 1) {
     box.appendChild(el('p', 'warn', 'Another song also has order ' + row.order + '.'));
   }
-  if (row.status === 'CANC') return box;
+  if (row.status === 'CANC' || row.status === 'SUGG') return box;
   const actions = el('div', 'actions');
   if (row.status === 'QUED') {
     actions.appendChild(actButton('Mark played', 'primary', 'played'));
@@ -533,6 +534,7 @@ function render() {
   section(area, 'Requested', rows.filter(function (row) { return row.status === 'REQU'; }).sort(function (a, b) { return (b.votes || 0) - (a.votes || 0) || bySong(a, b); }), dups);
   section(area, 'On hold', rows.filter(function (row) { return row.status === 'PARK'; }).sort(bySong), dups);
   section(area, 'Played', rows.filter(function (row) { return row.status === 'PLYD'; }).sort(function (a, b) { return (b.playedAt || 0) - (a.playedAt || 0) || bySong(a, b); }), dups);
+  section(area, 'Suggestions for the future (upvotes only, not playable)', rows.filter(function (row) { return row.status === 'SUGG'; }).sort(function (a, b) { return (b.votes || 0) - (a.votes || 0) || bySong(a, b); }), dups);
   const cancelled = rows.filter(function (row) { return row.status === 'CANC'; }).sort(bySong);
   if (cancelled.length) {
     const details = document.createElement('details');
