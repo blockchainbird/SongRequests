@@ -346,11 +346,14 @@ function searchPlaylist(query, playlist) {
     if (title === folded || titleCompact === compactQuery) score += 100;
     else if (title.indexOf(folded) === 0 || titleCompact.indexOf(compactQuery) === 0) score += 70;
     else if (title.indexOf(folded) !== -1 || titleCompact.indexOf(compactQuery) !== -1) score += 50;
-    if (artist === folded || artist.indexOf(folded) === 0) score += 30;
+    const artistPrefix = artist.indexOf(folded) === 0;
+    const preferred = score >= 70 || artistPrefix || artist.indexOf(' ' + folded) !== -1;
+    if (artistPrefix) score += 30;
     else if (artist.indexOf(folded) !== -1 || artist.replace(/ /g, '').indexOf(compactQuery) !== -1) score += 15;
-    hits.push({ item: item, score: score, title: title, artist: artist });
+    hits.push({ item: item, preferred: preferred, score: score, title: title, artist: artist });
   }
   hits.sort(function (a, b) {
+    if (a.preferred !== b.preferred) return a.preferred ? -1 : 1;
     if (b.score !== a.score) return b.score - a.score;
     if (a.title < b.title) return -1;
     if (a.title > b.title) return 1;
