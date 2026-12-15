@@ -237,6 +237,7 @@
       <div class="tabs" role="tablist" aria-label="Sections">
         <button type="button" id="tabSearch" role="tab" aria-selected="true" aria-controls="searchPane">Find a song</button>
         <button type="button" id="tabQueue" role="tab" aria-selected="false" aria-controls="queuePane">Queue</button>
+        <button type="button" id="tabSuggestions" role="tab" aria-selected="false" aria-controls="suggestionsPane">Suggestions</button>
       </div>
       <form id="searchForm" class="search" role="search">
         <div class="search-row">
@@ -255,6 +256,18 @@
       <div id="searchResults"></div>
     </section>
     <div id="queuePane" role="tabpanel" aria-labelledby="tabQueue" hidden></div>
+    <section id="suggestionsPane" role="tabpanel" aria-labelledby="tabSuggestions" hidden>
+      <h2>Suggest a song for the future</h2>
+      <p class="hint">Missing a song? Suggest it here. The performer can't play these yet: this list is for upvoting only, not tonight's queue. Your nickname will be shown publicly.</p>
+      <p id="suggestionHint" class="hint"></p>
+      <form id="suggestionForm">
+        <p><label for="suggestionNickname">Nickname</label><input id="suggestionNickname" type="text" required maxlength="50" autocomplete="nickname"></p>
+        <p><label for="suggestionSong">Song title</label><input id="suggestionSong" type="text" required maxlength="120"></p>
+        <p><label for="suggestionArtist">Artist</label><input id="suggestionArtist" type="text" required maxlength="120"></p>
+        <button id="suggestionSubmit" type="submit" class="primary">Suggest song</button>
+      </form>
+      <div id="suggestionList"></div>
+    </section>
   </main>
   <footer class="wrap foot">
     <p>Votes show audience interest. The performer sets the playing order. One vote per song on this browser.</p>
@@ -289,7 +302,7 @@ const visitor = (function () {
   return String(id);
 })();
 
-let state = { session: null, requests: [], playlist: [], playlistHash: '' };
+let state = { session: null, requests: [], playlist: [], playlistHash: '', suggestionsRemaining: 2 };
 let mode = 'search';
 let flash = null;
 let busy = false;
@@ -302,7 +315,7 @@ let rpcSeq = 0;
 let searchTimer = 0;
 let scrollMine = false;
 const recentVotes = {};
-const STATUS = { REQU: 'Requested', QUED: 'In queue', PARK: 'On hold', PLYD: 'Played', CANC: 'Cancelled' };
+const STATUS = { REQU: 'Requested', QUED: 'In queue', PARK: 'On hold', PLYD: 'Played', CANC: 'Cancelled', SUGG: 'Suggestion only · Not playable yet' };
 
 /*test:start*/
 function foldText(value) {
@@ -346,11 +359,14 @@ function searchPlaylist(query, playlist) {
     if (title === folded || titleCompact === compactQuery) score += 100;
     else if (title.indexOf(folded) === 0 || titleCompact.indexOf(compactQuery) === 0) score += 70;
     else if (title.indexOf(folded) !== -1 || titleCompact.indexOf(compactQuery) !== -1) score += 50;
-    if (artist === folded || artist.indexOf(folded) === 0) score += 30;
+    const artistPrefix = artist.indexOf(folded) === 0;
+    const preferred = score >= 70 || artistPrefix || artist.indexOf(' ' + folded) !== -1;
+    if (artistPrefix) score += 30;
     else if (artist.indexOf(folded) !== -1 || artist.replace(/ /g, '').indexOf(compactQuery) !== -1) score += 15;
-    hits.push({ item: item, score: score, title: title, artist: artist });
+    hits.push({ item: item, preferred: preferred, score: score, title: title, artist: artist });
   }
   hits.sort(function (a, b) {
+    if (a.preferred !== b.preferred) return a.preferred ? -1 : 1;
     if (b.score !== a.score) return b.score - a.score;
     if (a.title < b.title) return -1;
     if (a.title > b.title) return 1;
@@ -426,7 +442,7 @@ function byQueue(a, b) {
 function byVotes(a, b) { return b.votes - a.votes || bySong(a, b); }
 function byPlayed(a, b) { return (b.playedAt || 0) - (a.playedAt || 0) || bySong(a, b); }
 function findRequest(song, artist) {
-  const active = state.requests.filter(function (row) { return row.status !== 'CANC'; });
+  const active = state.requests.filter(function (row) { return row.status !== 'CANC' && row.status !== 'SUGG'; });
   const exact = active.filter(function (row) { return row.song === song && row.artist === artist; });
   const pool = exact.length ? exact : active.filter(function (row) {
     return foldText(row.song) === foldText(song) && foldText(row.artist) === foldText(artist);
@@ -448,6 +464,7 @@ function applyData(data) {
       id: String(row.id),
       song: String(row.song || ''),
       artist: String(row.artist || ''),
+      requester: String(row.requester || ''),
       status: String(row.status || ''),
       order: order,
       votes: Math.max(0, Number(row.votes) || 0),
@@ -471,6 +488,7 @@ function applyData(data) {
   }
   state.session = data.session || null;
   state.requests = requests;
+  state.suggestionsRemaining = data.suggestionsRemaining;
 }
 function dataSnap() {
   const requests = state.requests.map(function (row) {
@@ -479,7 +497,7 @@ function dataSnap() {
   const owned = state.requests.filter(isOwned).map(function (row) { return row.id; }).join(',');
   const session = state.session ? [state.session.id, state.session.venue, state.session.state].join('|') : '';
   const query = document.getElementById('search').value;
-  return [mode, query, busy ? '1' : '0', flash ? flash.tone + flash.text : '', state.playlistHash, state.playlist.length, session, requests, owned].join('\u0001');
+  return [mode, query, busy ? '1' : '0', flash ? flash.tone + flash.text : '', state.playlistHash, state.playlist.length, session, requests, owned, state.suggestionsRemaining].join('\u0001');
 }
 let lastSnap = '';
 function stamp() {
@@ -558,13 +576,16 @@ function publicCard(song, artist, request, options) {
     const meta = el('div', 'meta-row');
     if (opts.mine) meta.appendChild(el('span', 'chip', isOwned(request) ? 'Requested by me' : 'Voted by me'));
     meta.appendChild(el('span', 'chip status-' + request.status, statusLabel(request)));
+    if (request.status === 'SUGG') meta.appendChild(el('span', 'chip', 'Suggested by ' + request.requester));
     if (request.status !== 'CANC') meta.appendChild(votePill(request.votes));
     else meta.appendChild(el('span', 'chip', 'Votes no longer count'));
     card.appendChild(meta);
     const actions = el('div', 'actions');
-    if (open && (request.status === 'REQU' || request.status === 'QUED')) {
+    if (open && ['REQU', 'QUED', 'SUGG'].indexOf(request.status) >= 0) {
       const voted = isVoted(request);
-      const button = actionButton(voted ? 'Voted' : 'Vote', voted ? 'primary' : 'secondary', function () { vote(request.id); });
+      const suggestion = request.status === 'SUGG';
+      const button = actionButton(voted ? 'Voted' : suggestion ? 'Upvote' : 'Vote', voted ? 'primary' : 'secondary', function () { vote(request.id); });
+      if (suggestion && voted) button.disabled = true;
       button.setAttribute('aria-pressed', voted ? 'true' : 'false');
       actions.appendChild(button);
     }
@@ -626,7 +647,7 @@ function fillSearch() {
 }
 function mineRows() {
   const rank = { QUED: 0, REQU: 1, PARK: 2, PLYD: 3, CANC: 4 };
-  return state.requests.filter(inMine).sort(function (a, b) {
+  return state.requests.filter(function (row) { return row.status !== 'SUGG' && inMine(row); }).sort(function (a, b) {
     const ar = rank[a.status] == null ? 9 : rank[a.status];
     const br = rank[b.status] == null ? 9 : rank[b.status];
     if (ar !== br) return ar - br;
@@ -668,6 +689,17 @@ function fillQueue() {
     if (heading && heading.scrollIntoView) heading.scrollIntoView({ block: 'start' });
   }
 }
+function fillSuggestions() {
+  const open = !!(state.session && state.session.state === 'OPEN');
+  document.getElementById('suggestionHint').textContent = !open
+    ? 'Suggestions and upvotes open when requests are open.'
+    : state.suggestionsRemaining + ' of 2 suggestions remaining on this browser for this performance.';
+  document.getElementById('suggestionSubmit').disabled = busy || !open || !state.suggestionsRemaining;
+  const root = document.getElementById('suggestionList');
+  root.replaceChildren(sectionBlock('Audience suggestions', 'Upvote songs you would like to hear at a future performance.',
+    state.requests.filter(function (row) { return row.status === 'SUGG'; }).sort(byVotes),
+    'No suggestions yet.', function (row) { return publicCard(row.song, row.artist, row); }));
+}
 function render() {
   paintFlash();
   const session = state.session;
@@ -692,17 +724,21 @@ function render() {
   document.getElementById('tabQueue').textContent = queuedCount ? 'Queue · ' + queuedCount : 'Queue';
   const searchTab = mode === 'search';
   document.getElementById('tabSearch').setAttribute('aria-selected', searchTab ? 'true' : 'false');
-  document.getElementById('tabQueue').setAttribute('aria-selected', searchTab ? 'false' : 'true');
+  document.getElementById('tabQueue').setAttribute('aria-selected', mode === 'queue' ? 'true' : 'false');
+  document.getElementById('tabSuggestions').setAttribute('aria-selected', mode === 'suggestions' ? 'true' : 'false');
   document.getElementById('searchPane').hidden = !searchTab;
-  document.getElementById('queuePane').hidden = searchTab;
+  document.getElementById('queuePane').hidden = mode !== 'queue';
+  document.getElementById('suggestionsPane').hidden = mode !== 'suggestions';
   document.getElementById('searchForm').hidden = !searchTab;
   if (searchTab) fillSearch();
-  else fillQueue();
+  else if (mode === 'queue') fillQueue();
+  else fillSuggestions();
   document.getElementById('refresh').disabled = busy;
 }
 function dispatch(runner, name, args) {
   if (name === 'getPublicData') runner.getPublicData(args[0], args[1]);
   else if (name === 'requestSong') runner.requestSong(args[0], args[1], args[2], args[3]);
+  else if (name === 'suggestSong') runner.suggestSong(args[0], args[1], args[2], args[3]);
   else if (name === 'voteSong') runner.voteSong(args[0], args[1]);
   else if (name === 'cancelOwnRequest') runner.cancelOwnRequest(args[0], args[1]);
   else throw new Error('Unknown action.');
@@ -807,6 +843,22 @@ function vote(id) {
     }
   });
 }
+function suggest() {
+  const song = document.getElementById('suggestionSong').value.trim();
+  const artist = document.getElementById('suggestionArtist').value.trim();
+  const nickname = document.getElementById('suggestionNickname').value.trim();
+  if (!song || !artist || !nickname) {
+    setFlash('error', 'Enter a nickname, song title and artist.', 'action');
+    safePublish();
+    return;
+  }
+  mutate('suggestSong', [song, artist, nickname, visitor], function (res) {
+    store.set('sr_nickname', nickname);
+    document.getElementById('suggestionSong').value = '';
+    document.getElementById('suggestionArtist').value = '';
+    setFlash('info', res.alreadyExists ? 'That song is already suggested. Add your upvote below.' : 'Suggested for the future. This song will not enter the playing queue.', 'action');
+  });
+}
 function cancelRequest(request) {
   if (busy) return;
   if (!window.confirm('Cancel this song request?')) return;
@@ -817,6 +869,12 @@ function cancelRequest(request) {
 function bind() {
   document.getElementById('tabSearch').addEventListener('click', function () { mode = 'search'; safePublish(); });
   document.getElementById('tabQueue').addEventListener('click', function () { mode = 'queue'; safePublish(); });
+  document.getElementById('tabSuggestions').addEventListener('click', function () { mode = 'suggestions'; safePublish(); });
+  document.getElementById('suggestionNickname').value = store.get('sr_nickname') || '';
+  document.getElementById('suggestionForm').addEventListener('submit', function (event) {
+    event.preventDefault();
+    suggest();
+  });
   const search = document.getElementById('search');
   search.addEventListener('input', function () {
     document.getElementById('clearSearch').hidden = !search.value;
